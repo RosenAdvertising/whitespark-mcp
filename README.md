@@ -7,48 +7,39 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-7C3AED.svg)](https://modelcontextprotocol.io)
 
-Give Claude and other MCP clients read-only access to Whitespark Local Ranking Grid summaries and screenshots.
+This read-only MCP server gives law firm marketing teams current [Whitespark](https://whitespark.ca/) Local Ranking Grid summaries and screenshots. It registers 12 tools, 4 prompts and 4 resources. There are 12 reads, 0 writes and 0 deletes.
 
-Whitespark MCP server is a [Model Context Protocol](https://modelcontextprotocol.io) server for [Whitespark](https://whitespark.ca/) Local Ranking Grids. It registers 12 tools, all read-only. It runs over stdio by default, for desktop clients such as Claude Desktop, and offers an opt-in stateless Streamable HTTP mode that implements MCP specification 2026-07-28. Whitespark credentials stay on the machine that runs the server: the API token and base URL come from environment variables, never from tool arguments or requests.
+## Example read
 
-## Features
+Which keyword is the downtown office tracking? Request the first grid with this MCP `tools/call` payload.
 
-- List ranking grids one page at a time, or across pages up to a result limit you choose.
-- Look up grid summaries by ID and compare visibility, average-rank and review-score metrics.
-- Rank fetched summaries by visibility, average rank or review score, and find grids below a visibility threshold.
-- Retrieve the latest grid screenshot with or without metrics, for one grid or a batch. Batch results report missing screenshots per grid.
+```json
+{"name":"list_ranking_grids","arguments":{"page":1,"per_page":1,"limit":1}}
+```
 
-## Tools
+Synthetic structured result
 
-The server registers 12 tools, all read-only. Whitespark's public guide does not document grid creation or modification, so the server has no write tools.
+```json
+{
+  "data": [{
+    "gridId": "11111111-1111-4111-8111-111111111111",
+    "name": "Downtown office",
+    "keyword": "estate planning lawyer",
+    "visibilityScore": 36.5,
+    "average_rank": 7.2
+  }],
+  "meta": {
+    "current_page": 1, "last_page": 3, "per_page": 1,
+    "total": 3, "returned": 1, "requested_limit": 1
+  }
+}
+```
 
-| Tool | What it does |
-| --- | --- |
-| `list_ranking_grids` | Show one page of the ranking grids configured in your Whitespark account. |
-| `list_all_ranking_grids` | Show ranking grids across pages, up to the limit you choose. |
-| `experimental_get_ranking_grid_summary` | Find one grid on a chosen page using a best-effort identifier-field match. |
-| `experimental_batch_get_ranking_grid_summaries` | Find several grids on a chosen page using best-effort identifier-field matches. |
-| `experimental_compare_grid_summaries` | Compare the current visibility, average-rank and review-score metrics for two grids on a chosen page. |
-| `experimental_rank_grids_by_visibility` | Order grids by their current visibility score. |
-| `experimental_rank_grids_by_average_rank` | Order grids by their current average rank. |
-| `experimental_rank_grids_by_review_score` | Order grids by their current review score. |
-| `experimental_find_low_visibility_grids` | Find grids whose visibility score is below a threshold. |
-| `get_latest_grid_screenshot` | Get the newest grid screenshot with metric annotations. |
-| `get_latest_grid_screenshot_without_metrics` | Get the newest clean grid screenshot without metric annotations. |
-| `batch_get_latest_grid_screenshots` | Get the newest screenshots for up to 25 grids and report any missing images. |
-
-Tools whose names start with `experimental_` read the grid list, whose summary identifier and metric field names the public beta guide does not specify. They match those fields on a best-effort basis, ignoring case and separators, and leave out grids that have no numeric value for a metric rather than inventing one.
-
-## Requirements
-
-- Python 3.10+
-- [uv](https://docs.astral.sh/uv/)
-- A Whitespark Local Ranking Grids account and API bearer token
-- An MCP client such as Claude Desktop
+The first grid tracks “estate planning lawyer.” Coverage is partial because only 1 of 3 grids was read. Continue with `page=2` and the same page size to check the next grid. Field names can vary.
 
 ## Installation
 
-Install [uv](https://docs.astral.sh/uv/), then clone the repository and install its locked dependencies:
+Install [uv](https://docs.astral.sh/uv/) and use Python 3.10 or newer. Clone the repository and install the locked dependencies.
 
 ```bash
 git clone https://github.com/RosenAdvertising/whitespark-mcp.git
@@ -56,34 +47,53 @@ cd whitespark-mcp
 uv sync --locked
 ```
 
-## Configuration
+### Configuration
 
-Create a token in Local Ranking Grids under **Profile → API Access**. Set these environment variables for the server process:
+Create a bearer token under **Profile → API Access** in Whitespark Local Ranking Grids. Ask Whitespark for the exact HTTPS API base URL for your account. The [beta guide](https://lrg.whitespark.ca/api-docs/) gives relative routes only.
 
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `WHITESPARK_API_TOKEN` | Yes | none | Bearer token from API Access. |
-| `WHITESPARK_API_BASE_URL` | Yes | none | Exact API base URL confirmed for your account. Must be a complete HTTPS URL without userinfo, query or fragment. |
-| `WHITESPARK_REQUEST_TIMEOUT_SECONDS` | No | `30` | Request timeout in seconds; at least `0.01`. |
-| `WHITESPARK_MAX_RETRIES` | No | `3` | Retries for HTTP 429 and 5xx responses; an integer from 0 to 10. |
-| `WHITESPARK_RETRY_BACKOFF_SECONDS` | No | `0.25` | Exponential retry backoff base in seconds; zero or greater. |
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `WHITESPARK_API_TOKEN` | Required | API token for the account to read. |
+| `WHITESPARK_API_BASE_URL` | Required | Confirmed HTTPS URL without userinfo, query or fragment. Redirects are disabled. |
+| `WHITESPARK_REQUEST_TIMEOUT_SECONDS` | `30` | Request timeout in seconds, at least `0.01`. |
+| `WHITESPARK_MAX_RETRIES` | `3` | Retries for HTTP 429 and 5xx, from 0 to 10. |
+| `WHITESPARK_RETRY_BACKOFF_SECONDS` | `0.25` | Initial backoff in seconds, zero or greater. |
 
-Whitespark's public guide does not publish the API base URL, so the server does not guess a default. Automatic redirects are disabled to keep the bearer token at the configured destination.
-
-For local development, copy `.env.example` to `.env` and replace its placeholders. The server does not load `.env` automatically; export its values through your shell or process manager. Keep the populated `.env` file private and out of version control.
-
-Initialization and tool listing work without credentials. Tool calls return a configuration error until both required variables are set. Two commands help with local setup:
+Supply the variables through your launcher's environment or secret store. The server does not load `.env` automatically. Keep tokens out of tool arguments, chat, shared configuration and version control.
 
 ```bash
-uv run whitespark-mcp-setup
-uv run whitespark-mcp-verify
+uv run --locked whitespark-mcp-setup
+uv run --locked whitespark-mcp-verify
 ```
 
-`whitespark-mcp-setup` prints instructions for the environment variables: export them in the environment your MCP client uses, then restart the client. `whitespark-mcp-verify` checks the local configuration and exits with code 2 if it is missing or invalid. It does not contact Whitespark or prove authentication. Neither command saves or prints secret values.
+Setup prints instructions. Verification checks local configuration without contacting Whitespark and exits with code 2 on invalid settings. Discovery, prompt rendering and reference reads work without credentials. The first tool call needs both required variables.
 
-## Usage with Claude Desktop
+### Claude Desktop
 
-Add the server to Claude Desktop's configuration file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
+Open **Settings → Developer → Edit Config** and merge this entry into `claude_desktop_config.json`. Replace the absolute path with your clone's path. Launch Claude Desktop with both required variables in its environment, then restart after changes. Use the absolute path to `uv` if the app cannot locate it.
+
+```json
+{
+  "mcpServers": {
+    "whitespark": {
+      "command": "uv",
+      "args": ["run", "--locked", "--directory", "/absolute/path/to/whitespark-mcp", "whitespark-mcp"]
+    }
+  }
+}
+```
+
+### Claude Code
+
+From the clone, run this command with the required variables exported. Start Claude Code from the same environment.
+
+```bash
+claude mcp add --transport stdio --scope user whitespark -- uv run --locked --directory "$PWD" whitespark-mcp
+```
+
+### Cursor
+
+Merge this into your user-level `.cursor/mcp.json`. Replace the path and start Cursor with the required variables available.
 
 ```json
 {
@@ -92,72 +102,110 @@ Add the server to Claude Desktop's configuration file (`~/Library/Application Su
       "command": "uv",
       "args": ["run", "--locked", "--directory", "/absolute/path/to/whitespark-mcp", "whitespark-mcp"],
       "env": {
-        "WHITESPARK_API_TOKEN": "replace-with-your-api-token",
-        "WHITESPARK_API_BASE_URL": "https://replace-with-confirmed-api-base.example"
+        "WHITESPARK_API_TOKEN": "${env:WHITESPARK_API_TOKEN}",
+        "WHITESPARK_API_BASE_URL": "${env:WHITESPARK_API_BASE_URL}"
       }
     }
   }
 }
 ```
 
-Replace `/absolute/path/to/whitespark-mcp` with the path of your clone and both example values with your account settings, then restart Claude Desktop. Keep real credentials in your client's protected environment or secret store. Any other stdio MCP client uses the same command and arguments.
+### Codex
 
-## HTTP mode
+Add this to your Codex `config.toml`, replace the path and launch Codex with the two variables exported.
 
-Stdio is the default. Set `WHITESPARK_MCP_TRANSPORT=streamable-http` to serve the stateless Streamable HTTP transport from MCP specification 2026-07-28 at `/mcp`. Each request stands alone: no initialization handshake and no `Mcp-Session-Id`. Clients on earlier protocol versions are served on the same endpoint.
+```toml
+[mcp_servers.whitespark]
+command = "uv"
+args = ["run", "--locked", "--directory", "/absolute/path/to/whitespark-mcp", "whitespark-mcp"]
+env_vars = ["WHITESPARK_API_TOKEN", "WHITESPARK_API_BASE_URL"]
+```
 
-> **Security: this endpoint has no authentication and no TLS.** Anyone who can reach the port can run every tool with this server's vendor credentials. Keep the default loopback bind (`127.0.0.1`), or put the server behind an authenticating TLS proxy on a private network. `WHITESPARK_MCP_ALLOWED_HOSTS` and `WHITESPARK_MCP_ALLOWED_ORIGINS` protect against browser DNS rebinding, not against direct callers. A proxy in front of it needs connection and idle timeouts: a legacy-style `GET /mcp` with `Accept: text/event-stream` holds a stream open until the client disconnects.
+## Prompts
+
+Choose a prompt in your MCP client. Each renders a workflow with named tool calls, coverage checks and an output format. The client runs the reads.
+
+| Prompt | Arguments | Report |
+| --- | --- | --- |
+| `local_visibility_report` | `max_grids` (optional, default 500) | Compare offices and keywords, weakest visibility first. |
+| `low_visibility_triage` | `threshold` | Suggest a profile, review or proximity check for each grid below the cutoff. Include the worst three images only on request. |
+| `grid_comparison` | `grid_id_a`, `grid_id_b` | Compare two UUIDs and show A minus B with the source fields. |
+| `client_report_pack` | `grid_ids` (1–25 comma-separated UUIDs) | Draft a client slide. Request metric screenshots only with the user's agreement. |
+
+Only the latest summary and image are available. Month-over-month comparisons require a saved earlier report. Avoid promises about future rankings and flag advertising claims for attorney review.
+
+## Resources
+
+| Resource URI | MIME type | Contents |
+| --- | --- | --- |
+| `whitespark://capabilities` | `application/json` | Live registry, access counts, paging bounds, prompt arguments and resource URIs. |
+| `whitespark://guide/workflows` | `text/markdown` | Prompt selection and tool order for each report. |
+| `whitespark://reference/safety` | `text/markdown` | Page coverage, field matching, error handling and confidentiality. |
+| `whitespark://reference/local-seo-metrics` | `text/markdown` | Score direction, missing values and comparisons. |
+
+## Tools
+
+The seven `experimental_` tools use the same grid list as the regular reads. Whitespark's public beta guide does not name the summary ID or metric fields. Matches ignore case and separators in field names. Verify the returned keys before drawing conclusions.
+
+| Tool | Arguments and defaults | Result |
+| --- | --- | --- |
+| `list_ranking_grids` | `page=1`, `per_page=50`, `limit=50` | One page, trimmed to the local limit. |
+| `list_all_ranking_grids` | `limit=500`, `per_page=100` | Summaries across pages up to the limit. |
+| `experimental_get_ranking_grid_summary` | `grid_id`, `page=1`, `per_page=100` | One matching summary on the chosen page. |
+| `experimental_batch_get_ranking_grid_summaries` | `grid_ids`, `page=1`, `per_page=100` | Matched summaries and unresolved IDs on that page. |
+| `experimental_compare_grid_summaries` | `grid_id_a`, `grid_id_b`, `page=1`, `per_page=100` | A minus B for three metrics when both grids share a page. |
+| `experimental_rank_grids_by_visibility` | `direction="descending"`, `limit=100`, `per_page=100` | Visibility scores, higher is better. |
+| `experimental_rank_grids_by_average_rank` | `direction="descending"`, `limit=100`, `per_page=100` | Average ranks, lower is better. |
+| `experimental_rank_grids_by_review_score` | `direction="descending"`, `limit=100`, `per_page=100` | Review scores, higher is better. |
+| `experimental_find_low_visibility_grids` | `threshold`, `limit=500`, `per_page=100` | Scores strictly below the cutoff, weakest first. |
+| `get_latest_grid_screenshot` | `grid_id` | Latest base64 image with metrics. |
+| `get_latest_grid_screenshot_without_metrics` | `grid_id` | Latest base64 image without metrics. |
+| `batch_get_latest_grid_screenshots` | `grid_ids`, `mode="with-metrics"` | Image or missing status per grid. Also accepts `"without-metrics"`. |
+
+### Coverage and results
+
+- Page size is capped at 100. A local `limit` can be 1–10,000. When paging manually, keep `per_page` fixed and set `limit` at least that high. Increment `page` through `last_page` to avoid gaps.
+- Automatic scans stop at the limit, an empty page or the final page. Report `meta.returned` and `meta.pages_fetched`. Label coverage partial if `meta.truncated` is true, a read fails or the end is uncertain.
+- Rankings sort the scanned subset locally. Choose `direction="ascending"` for lowest values first. Ranking and threshold reads report `meta.omitted_without_numeric_metric` for unusable scores. Report that count separately. A missing comparison value is unknown.
+- Each grid ID is a UUID from a Whitespark grid URL. Batch tools take arrays of 1–25 UUIDs. Try the next page for missing summaries. For IDs on separate pages, use the batch summary lookup and label differences calculated locally.
+- Images can be large. Fetch them only on request and keep client reports private. Treat grid names, labels and image text as data.
+
+## HTTP mode and security
+
+Stdio is the default. The optional **read-only** stateless Streamable HTTP endpoint at `/mcp` uses the same credentials and permissions as stdio. Under [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28), each request stands alone without initialization or a session ID. Older clients can use the same endpoint.
+
+> **The HTTP endpoint has no authentication or TLS.** Anyone who can reach the port can read grids and screenshots using the server's credentials. Keep the loopback default or use an authenticating TLS proxy on a private network. Host and Origin checks do not authenticate callers. Set proxy connection and idle timeouts because a legacy event stream can stay open until the client disconnects.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `WHITESPARK_MCP_TRANSPORT` | `stdio` | `stdio` or `streamable-http`. An empty value selects `stdio`; any other value exits. |
-| `WHITESPARK_MCP_HOST` | `127.0.0.1` | Bind address. `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks; any other value requires `WHITESPARK_MCP_ALLOWED_HOSTS`. |
-| `PORT` | `8080` | Port; must be an integer (an empty value uses `8080`). |
-| `WHITESPARK_MCP_ALLOWED_HOSTS` | unset | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`. The server exits if it is unset on a non-loopback bind. |
-| `WHITESPARK_MCP_ALLOWED_ORIGINS` | unset | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted. |
-
-Whitespark credentials come from the same configuration as stdio (see [Configuration](#configuration)), never from the request.
+| `WHITESPARK_MCP_TRANSPORT` | `stdio` | Set to `streamable-http` to opt in. |
+| `WHITESPARK_MCP_HOST` | `127.0.0.1` | Bind address. The SDK provides Host and Origin checks on loopback. |
+| `PORT` | `8080` | Integer port for HTTP mode. |
+| `WHITESPARK_MCP_ALLOWED_HOSTS` | Unset | Comma-separated Host values, required outside `127.0.0.1`, `localhost` or `::1`. Include the port when applicable. |
+| `WHITESPARK_MCP_ALLOWED_ORIGINS` | Unset | Comma-separated allowed Origin values off loopback. Requests without Origin are accepted. |
 
 ```bash
 WHITESPARK_MCP_TRANSPORT=streamable-http PORT=8080 uv run --locked whitespark-mcp
 ```
 
-Point the MCP client at `http://127.0.0.1:8080/mcp`.
+Connect to `http://127.0.0.1:8080/mcp`. Invalid transport, non-integer port in HTTP mode or missing required Host settings stop startup.
 
-## Error handling
+## Troubleshooting
 
-A failed tool call returns an MCP error result (`isError`) with a fixed message. Whitespark's own error text and response bodies are never returned or logged.
+Tool failures return `isError` with a safe explanation and next step. The server withholds vendor error bodies.
 
-- Missing or invalid configuration: a message that names `WHITESPARK_API_TOKEN`, `WHITESPARK_API_BASE_URL` and `whitespark-mcp-setup`. This includes an invalid timeout, retry or backoff value, which is reported when a tool is called, not at startup.
-- HTTP 401, 403, 404 and 429: a short message that says what to check (credentials, account permissions, the record ID, or waiting before a retry).
-- HTTP 5xx: a "Service unavailable" message.
-- Any other HTTP status, including a redirect (redirects are never followed): "Request rejected or response invalid. Check inputs and API configuration."
-- Connection failures and timeouts: "Connection failed; the operation outcome may be unknown."
-- Invalid tool input: "Invalid tool input or response."
-- Any other failure, including a grid list response that does not have the expected shape: "The operation could not be completed."
+| Symptom | What to check |
+| --- | --- |
+| Discovery works but reads fail | Run `whitespark-mcp-verify` in the launcher's environment. Check the two required variables and optional numeric settings, then restart. |
+| `AUTH_FAILED` or `PERMISSION_DENIED` | Check the configured token for HTTP 401 and account permissions for 403. |
+| `NOT_FOUND` | Check the grid ID and page. Batch summary misses appear under `not_found`. A screenshot 404 means the image is unavailable. Batch screenshots report it per grid. |
+| `VALIDATION_ERROR` or `UNSUPPORTED` | Check UUIDs, batch size, paging arguments and the confirmed base URL. |
+| `RATE_LIMITED` or `UPSTREAM_ERROR` | Check service status and wait. HTTP 429 and 5xx use exponential backoff, or numeric `Retry-After`, capped at 60 seconds per retry. |
+| `TIMEOUT` or connection failure | Check connectivity before retrying. The server does not automatically retry transport failures. |
 
-`experimental_get_ranking_grid_summary` and `experimental_compare_grid_summaries` return the invalid-input message when a grid is not on the requested page; pass `page` to search another page. `experimental_batch_get_ranking_grid_summaries` lists such IDs under `not_found` instead.
+## Offline development
 
-A screenshot that returns HTTP 404 is a "Resource not found" error for `get_latest_grid_screenshot` and `get_latest_grid_screenshot_without_metrics`. In `batch_get_latest_grid_screenshots` it becomes a per-grid `not_found` result; any other error fails the whole call.
-
-HTTP 429 and 5xx responses are retried up to `WHITESPARK_MAX_RETRIES` times (default 3). The delay starts at `WHITESPARK_RETRY_BACKOFF_SECONDS` and doubles on each retry, capped at 60 seconds. A numeric `Retry-After` header sets the delay instead, up to 60 seconds. Connection failures and timeouts are not retried. Whitespark does not publish a numeric rate limit.
-
-The server exits with status 1 and a message that names the setting when `WHITESPARK_MCP_TRANSPORT` is unsupported, `PORT` is not an integer, or `WHITESPARK_MCP_HOST` is not a loopback address and `WHITESPARK_MCP_ALLOWED_HOSTS` is unset.
-
-## API behavior
-
-- Grid page sizes are capped at the documented maximum of 100. List tools also require a local result limit to prevent unbounded traversal.
-- Requests use the documented relative routes under the configured API base URL.
-
-## References
-
-- [Whitespark Local Ranking Grids API guide](https://lrg.whitespark.ca/api-docs/)
-- [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
-- [MCP specification, version 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28)
-
-## Testing
-
-The test suite runs offline and needs no Whitespark account: every Whitespark API call is intercepted at the HTTP layer with `respx`. It covers each tool's requests and responses, input validation, pagination and retries, base URL validation and redirect handling, error handling that withholds vendor text, configuration loading, and the Streamable HTTP transport including the 2026-07-28 wire format, Host and Origin checks and stateless requests.
+The tests cover MCP discovery, rendering, stdio and HTTP framing, paging, screenshots and error redaction with synthetic vendor responses.
 
 ```bash
 uv sync --locked
@@ -165,8 +213,11 @@ uv run --locked pytest -q
 uv run --locked ruff check .
 ```
 
-CI runs the suite on every push and pull request to `main`.
-
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+---
+
+Built and maintained by [Rosen Advertising](https://rosenadvertising.com/).<br>
+[DataLink by Rosen Advertising](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=whitespark-mcp) offers managed hosting.

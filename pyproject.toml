@@ -51,7 +51,14 @@ testpaths = ["tests"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+extend-exclude = [".pilot-refs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# The portable test body must remain byte-identical to the shared template.
+"tests/test_gold_standard_contract.py" = ["B905", "E501", "I001", "RUF001", "RUF005", "RUF007"]
+
+[tool.ruff.format]
+exclude = ["tests/test_gold_standard_contract.py"]

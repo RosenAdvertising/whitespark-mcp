@@ -8,7 +8,7 @@ import httpx
 import pytest
 import respx
 
-from whitespark_mcp.client import WhitesparkAPIError, WhitesparkClient
+from whitespark_mcp.client import WhitesparkAPIError, WhitesparkClient, WhitesparkResponseError
 from whitespark_mcp.config import WhitesparkConfig
 
 BASE_URL = "https://api.example.test"
@@ -104,7 +104,7 @@ async def test_pagination_combines_pages_and_stops_at_limit() -> None:
             200,
             json={
                 "data": [{"id": "5"}],
-                "meta": {"current_page": 3, "last_page": 3, "per_page": 1, "total": 5},
+                "meta": {"current_page": 3, "last_page": 3, "per_page": 2, "total": 5},
             },
         ),
     ]
@@ -124,11 +124,46 @@ async def test_pagination_combines_pages_and_stops_at_limit() -> None:
         "final_page_meta": {
             "current_page": 3,
             "last_page": 3,
-            "per_page": 1,
+            "per_page": 2,
             "total": 5,
         },
     }
     assert [call.request.url.params["page"] for call in route.calls] == ["1", "2", "3"]
+    assert {call.request.url.params["per_page"] for call in route.calls} == {"2"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("limit", [2, 3, 4])
+async def test_paging_keeps_offsets_and_detects_partial_results_without_total(limit: int) -> None:
+    rows = [{"id": index} for index in range(4)]
+
+    def vendor(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        size = int(request.url.params["per_page"])
+        return httpx.Response(
+            200,
+            json={
+                "data": rows[(page - 1) * size : page * size],
+                "meta": {"current_page": page, "last_page": 2, "per_page": size},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(vendor)) as http:
+        result = await WhitesparkClient(_config(), http_client=http).list_all_grids(
+            limit=limit, per_page=2
+        )
+    assert result["data"] == rows[:limit]
+    assert result["meta"]["truncated"] is (limit < len(rows))
+
+
+@pytest.mark.anyio
+async def test_wrong_page_cannot_be_reported_as_a_complete_scan() -> None:
+    payload = {"data": [{"id": "grid"}], "meta": {"current_page": 2, "last_page": 2}}
+    with respx.mock(assert_all_called=True) as router:
+        router.get(f"{BASE_URL}/grids").mock(return_value=httpx.Response(200, json=payload))
+        async with WhitesparkClient(_config()) as client:
+            with pytest.raises(WhitesparkResponseError, match="current_page"):
+                await client.list_all_grids()
 
 
 @pytest.mark.anyio

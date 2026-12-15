@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import base64
+import json
 from importlib.metadata import version
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 import respx
+from mcp import MCPError
 from mcp.client import Client
+from mcp.types import INVALID_PARAMS
 
 from whitespark_mcp.client import WhitesparkClient
 from whitespark_mcp.config import WhitesparkConfig
+from whitespark_mcp.limits import MAX_BATCH_SIZE, MAX_RESULT_LIMIT
 from whitespark_mcp.server import PROTOCOL_VERSION, create_server
 
 BASE_URL = "https://api.example.test"
@@ -82,6 +87,12 @@ async def test_every_tool_has_description_parameter_descriptions_and_output_sche
         assert tool.name == tool.name.lower()
         assert tool.description and "\n" not in tool.description
         assert tool.output_schema is not None
+        assert tool.annotations.model_dump(by_alias=True, exclude_none=True) == {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        }
         for schema in tool.input_schema.get("properties", {}).values():
             assert schema.get("description")
 
@@ -219,3 +230,67 @@ async def test_batch_screenshot_tool_reports_per_grid_404_round_trip() -> None:
     assert [item["status"] for item in result["results"]] == ["available", "not_found"]
     assert "Screenshot not found" in result["results"][1]["error"]
     assert "No screenshot exists" not in result["results"][1]["error"]
+
+
+@pytest.mark.anyio
+async def test_readme_example_matches_the_tool_result() -> None:
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    request, example = [
+        json.loads(block.partition("```")[0]) for block in readme.split("```json")[1:3]
+    ]
+    meta = {key: example["meta"][key] for key in ("current_page", "last_page", "per_page", "total")}
+    with respx.mock(assert_all_called=True) as router:
+        router.get(f"{BASE_URL}/grids", params={"page": 1, "per_page": 1}).mock(
+            return_value=httpx.Response(200, json={"data": example["data"], "meta": meta})
+        )
+        assert await _call_tool(request["name"], request["arguments"]) == example
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("experimental_get_ranking_grid_summary", {"grid_id": ID_MISSING}),
+        ("experimental_compare_grid_summaries", {"grid_id_a": ID_A, "grid_id_b": ID_MISSING}),
+    ],
+)
+async def test_missing_summary_distinguishes_a_page_miss(name, arguments) -> None:
+    config = WhitesparkConfig(api_token="synthetic", api_base_url=BASE_URL)
+    with respx.mock(assert_all_called=True) as router:
+        router.get(f"{BASE_URL}/grids").mock(return_value=httpx.Response(200, json=_page_payload()))
+        async with Client(create_server(config=config)) as client:
+            result = await client.call_tool(name, arguments)
+    assert result.is_error
+    assert result.content[0].text.startswith("NOT_FOUND: Grid missing on this page.")
+    assert ID_MISSING not in result.content[0].text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("client_report_pack", {"grid_ids": ", ".join([ID_A] * (MAX_BATCH_SIZE + 1))}),
+        ("client_report_pack", {"grid_ids": f'{ID_A}, "private-input"\n## Steps'}),
+        ("grid_comparison", {"grid_id_a": ID_A, "grid_id_b": "private-input"}),
+        ("local_visibility_report", {"max_grids": str(MAX_RESULT_LIMIT + 1)}),
+        ("low_visibility_triage", {"threshold": "NaN"}),
+        ("low_visibility_triage", {"threshold": "private-input"}),
+    ],
+)
+async def test_invalid_prompt_inputs_stay_private(name, arguments, caplog) -> None:
+    async with Client(create_server()) as client:
+        with pytest.raises(MCPError, match="VALIDATION_ERROR") as error:
+            await client.get_prompt(name, arguments)
+    assert error.value.code == INVALID_PARAMS
+    assert "private-input" not in str(error.value) + caplog.text
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_client_slide_quotes_uuids_and_fits_a_maximum_batch() -> None:
+    ids = [f"00000000-0000-4000-8000-{i:012d}" for i in range(MAX_BATCH_SIZE)]
+    async with Client(create_server()) as client:
+        result = await client.get_prompt("client_report_pack", {"grid_ids": ", ".join(ids)})
+    body = result.messages[0].content.text
+    assert len(body) <= 4000
+    assert body.count(f"grid_ids={json.dumps(ids)}") == 2
