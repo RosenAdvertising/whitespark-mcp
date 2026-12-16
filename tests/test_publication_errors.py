@@ -50,7 +50,9 @@ async def test_vendor_error_is_actionable_and_private(monkeypatch, caplog, statu
     if status == 403:
         assert "permissions" in text
     if status == 503:
-        assert "write completed" in text
+        assert text.startswith("UPSTREAM_ERROR:")
+        assert "service status" in text
+        assert "write" not in text
 
 
 @pytest.mark.asyncio

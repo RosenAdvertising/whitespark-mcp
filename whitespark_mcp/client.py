@@ -10,9 +10,14 @@ from typing import Any
 import httpx
 
 from whitespark_mcp.config import WhitesparkConfig
+from whitespark_mcp.limits import (
+    DEFAULT_PAGE_SIZE,
+    DEFAULT_RESULT_LIMIT,
+    FIRST_PAGE,
+    MAX_PAGE_SIZE,
+    MAX_RESULT_LIMIT,
+)
 from whitespark_mcp.paths import path_id
-
-MAX_PAGE_SIZE = 100
 
 
 class WhitesparkError(RuntimeError):
@@ -61,10 +66,12 @@ class WhitesparkClient:
         if self._owns_http_client:
             await self._http_client.aclose()
 
-    async def list_grids_page(self, *, page: int = 1, per_page: int = 50) -> dict[str, Any]:
+    async def list_grids_page(
+        self, *, page: int = FIRST_PAGE, per_page: int = DEFAULT_PAGE_SIZE
+    ) -> dict[str, Any]:
         """Return one validated page from GET /grids."""
-        if page < 1:
-            raise ValueError("page must be at least 1")
+        if page < FIRST_PAGE:
+            raise ValueError(f"page must be at least {FIRST_PAGE}")
         if per_page < 1:
             raise ValueError("per_page must be at least 1")
         capped_per_page = min(per_page, MAX_PAGE_SIZE)
@@ -89,33 +96,39 @@ class WhitesparkClient:
             )
         return {"data": data, "meta": meta}
 
-    async def list_all_grids(self, *, limit: int = 500, per_page: int = 100) -> dict[str, Any]:
+    async def list_all_grids(
+        self, *, limit: int = DEFAULT_RESULT_LIMIT, per_page: int = MAX_PAGE_SIZE
+    ) -> dict[str, Any]:
         """Traverse GET /grids pages until the requested local limit or final page."""
-        if limit < 1:
-            raise ValueError("limit must be at least 1")
+        if not 1 <= limit <= MAX_RESULT_LIMIT:
+            raise ValueError(f"limit must be between 1 and {MAX_RESULT_LIMIT}")
         if per_page < 1:
             raise ValueError("per_page must be at least 1")
 
         grids: list[Any] = []
-        page = 1
+        page = FIRST_PAGE
         pages_fetched = 0
         final_meta: dict[str, Any] = {}
+        # Changing per_page on the final request would change its starting offset.
+        request_size = min(per_page, MAX_PAGE_SIZE, limit)
+        truncated = False
         while len(grids) < limit:
-            request_size = min(per_page, MAX_PAGE_SIZE, limit - len(grids))
             result = await self.list_grids_page(page=page, per_page=request_size)
             pages_fetched += 1
             page_data = result["data"]
             final_meta = result["meta"]
-            grids.extend(page_data[: limit - len(grids)])
+            remaining = limit - len(grids)
+            grids.extend(page_data[:remaining])
 
             current_page = _meta_int(final_meta, "current_page")
             last_page = _meta_int(final_meta, "last_page")
+            if current_page != page:
+                raise WhitesparkResponseError(
+                    "Whitespark pagination meta.current_page differs from the requested page."
+                )
+            truncated = len(page_data) > remaining or current_page < last_page
             if current_page >= last_page or not page_data:
                 break
-            if current_page < page:
-                raise WhitesparkResponseError(
-                    "Whitespark pagination meta.current_page moved backwards."
-                )
             page = current_page + 1
 
         total = final_meta.get("total")
@@ -127,7 +140,7 @@ class WhitesparkClient:
                 "pages_fetched": pages_fetched,
                 "last_page": final_meta.get("last_page"),
                 "requested_limit": limit,
-                "truncated": isinstance(total, int) and len(grids) < total,
+                "truncated": truncated or (isinstance(total, int) and len(grids) < total),
                 "final_page_meta": final_meta,
             },
         }

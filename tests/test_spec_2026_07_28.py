@@ -164,8 +164,18 @@ def test_cacheable_results_are_complete_private_and_deterministic() -> None:
     assert first_names == second_names
     assert len(first_names) == 12
     assert all(tool["inputSchema"]["type"] == "object" for tool in first_tools["tools"])
-    assert prompts["prompts"] == []
-    assert resources["resources"] == []
+    assert {prompt["name"] for prompt in prompts["prompts"]} == {
+        "local_visibility_report",
+        "low_visibility_triage",
+        "grid_comparison",
+        "client_report_pack",
+    }
+    assert {item["uri"]: item["mimeType"] for item in resources["resources"]} == {
+        "whitespark://capabilities": "application/json",
+        "whitespark://guide/workflows": "text/markdown",
+        "whitespark://reference/safety": "text/markdown",
+        "whitespark://reference/local-seo-metrics": "text/markdown",
+    }
     assert templates["resourceTemplates"] == []
 
 
