@@ -220,4 +220,4 @@ MIT. See [LICENSE](LICENSE).
 ---
 
 Built and maintained by [Rosen Advertising](https://rosenadvertising.com/).<br>
-[DataLink by Rosen Advertising](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=whitespark-mcp) offers managed hosting.
+Ask about hosting with [DataLink](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=whitespark-mcp).

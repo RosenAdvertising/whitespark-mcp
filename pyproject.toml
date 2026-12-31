@@ -1,6 +1,6 @@
 [project]
 name = "whitespark-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for Whitespark: read-only ranking grid data and screenshots."
 readme = "README.md"
 license = { text = "MIT" }

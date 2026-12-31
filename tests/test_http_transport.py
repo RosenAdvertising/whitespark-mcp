@@ -16,6 +16,7 @@ import pytest
 import respx
 from mcp.client import Client
 
+from whitespark_mcp import __version__
 from whitespark_mcp.server import (
     MCPServer,
     _host,
@@ -330,7 +331,7 @@ async def test_stateless_lifespan_runs_once_per_app() -> None:
     mcp_server = MCPServer(
         name="whitespark-mcp",
         title="Lifespan probe",
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
     )
     app = mcp_server.streamable_http_app(
